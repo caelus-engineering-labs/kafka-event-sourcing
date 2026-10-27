@@ -2,7 +2,8 @@
 // Kafka, and reports on them by replaying the events.
 //
 //	salaries produce [-pace 20ms]   write the events, month by month
-//	salaries report                 replay them and print tables
+//	salaries report [-year 2024]    replay them and print tables
+//	salaries csv                    replay them and write every monthly salary as CSV
 package main
 
 import (
@@ -21,6 +22,7 @@ func main() {
 	}
 	flags := flag.NewFlagSet(os.Args[1], flag.ExitOnError)
 	pace := flags.Duration("pace", 0, "produce: pause after each month, to watch it happen")
+	year := flags.String("year", "", "report: the year to show every monthly salary for (default: the last)")
 	flags.Parse(os.Args[2:])
 
 	var err error
@@ -28,7 +30,9 @@ func main() {
 	case "produce":
 		err = produce(broker, *pace)
 	case "report":
-		err = report(broker)
+		err = report(broker, *year)
+	case "csv":
+		err = exportCSV(broker, os.Stdout)
 	default:
 		usage()
 	}
@@ -39,6 +43,6 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: salaries produce [-pace 20ms] | salaries report")
+	fmt.Fprintln(os.Stderr, "usage: salaries produce [-pace 20ms] | salaries report [-year 2024] | salaries csv")
 	os.Exit(2)
 }

@@ -24,7 +24,7 @@ program is built inside Docker.
 ```sh
 git clone https://github.com/caelus-engineering-labs/kafka-event-sourcing.git
 cd kafka-event-sourcing
-./demo.sh
+./demo.sh          # or ./demo.sh 2019: any year from 2015 to 2024, shown month by month
 ```
 
 On Windows, run `./demo.sh` from **Git Bash** or **WSL**. No GitHub account
@@ -36,7 +36,10 @@ The script:
 2. builds the Go program in Docker;
 3. writes 10 years of events, month by month, with a line per year;
 4. shows the raw events inside Kafka, with Kafka's own console consumer;
-5. replays every event and prints the report.
+5. replays every event and prints the report, ending with every
+   employee's salary for each month of the chosen year;
+6. writes every employee's salary for all 120 months to
+   `salaries-by-month.csv`, to open in Excel or any spreadsheet.
 
 The first run downloads Kafka and Go, which takes a few minutes. After
 that, the whole demo takes about 20 seconds. The simulation is seeded, so
@@ -63,7 +66,7 @@ E001  {"type":"SalaryPaid","employee":"E001","month":"2015-01","amount":106700}
 E100  {"type":"SalaryPaid","employee":"E100","month":"2024-12","amount":92700}
 ```
 
-**The report** replays all 13,167 events (in about 100 ms) and prints six
+**The report** replays all 13,167 events (in about 100 ms) and prints seven
 tables:
 
 ```
@@ -97,16 +100,36 @@ TIME TRAVEL: THE PAYROLL AS IT WAS (each row replays only the events up to that 
   2015-01        100        7,550,400          75,504         137,500      7,550,400
   2020-03        100       11,660,900         116,609         256,700    609,819,600
   2024-12        100       17,950,300         179,503         419,800  1,465,919,700
+
+MONTHLY SALARIES, 2024, EVERY EMPLOYEE (* = a raise took effect that month)
+  employee  name                   Jan       Feb       Mar       Apr       May  ...       Dec
+  --------  ----------------  --------  --------  --------  --------  --------  ...  --------
+  E001      Aarav Sharma      246,400   246,400   246,400   261,200*  261,200   ...  261,200
+  E002      Diya Iyer         112,600   112,600   112,600   120,500*  120,500   ...  120,500
+  ...       (all 100 employees)
+  E100      Tara Reddy         83,500    83,500    83,500    92,700*   92,700   ...   92,700
 ```
 
 The other two tables count the events by type and break down the payroll
-by department.
+by department. The monthly table is 14 columns wide, so widen the terminal
+window if it wraps.
+
+**Every employee, every month** goes to `salaries-by-month.csv`: a row per
+employee, a column per month from 2015-01 to 2024-12 (100 x 120 salaries),
+plain numbers ready for a spreadsheet:
+
+```
+employee,name,department,2015-01,2015-02, ... ,2024-11,2024-12
+E001,Aarav Sharma,Engineering,106700,106700, ... ,261200,261200
+E002,Diya Iyer,Sales,58700,58700, ... ,120500,120500
+```
 
 Kafka keeps running after the demo:
 
 ```sh
-docker compose run --rm salaries report    # replay everything again
-docker compose down --volumes              # stop Kafka and delete the events
+docker compose run --rm salaries report -year 2017      # replay everything again, 2017 month by month
+docker compose run --rm -T salaries csv > salaries.csv  # every salary, every month, as CSV
+docker compose down --volumes                           # stop Kafka and delete the events
 ```
 
 ## The events
@@ -139,8 +162,10 @@ in month order to a topic with retention switched off.
    the same events. A raise does not overwrite the old salary; it is
    another event on top.
 5. **New views need no migration.** The department breakdown, the top
-   earners and the time-travel table are three different views of the
-   same events. Adding a fourth is a new function over the same replay.
+   earners, the time-travel table and the month-by-month grid are four
+   different views of the same events. Adding another is a new function
+   over the same replay. The monthly grid was added after the events were
+   written, and needed nothing from them that was not already there.
 
 ## Layout
 
@@ -148,8 +173,9 @@ in month order to a topic with retention switched off.
 |---|---|
 | [events.go](events.go) | The `Event` type and the event store: create the topic, read it back from the start |
 | [produce.go](produce.go) | The simulation: 100 employees, 120 months, written to Kafka as they happen |
-| [report.go](report.go) | `fold`, which turns events into state, and the six tables built from it |
-| [main.go](main.go) | `salaries produce` or `salaries report` |
+| [report.go](report.go) | `fold`, which turns events into state, and the tables built from it |
+| [monthly.go](monthly.go) | Every employee's salary month by month: one year as a table, all 120 months as CSV |
+| [main.go](main.go) | `salaries produce`, `salaries report [-year 2024]` or `salaries csv` |
 | [compose.yaml](compose.yaml) | Kafka (one broker, KRaft mode) and the program |
 | [demo.sh](demo.sh) | The demo, start to finish |
 | [Dockerfile](Dockerfile) | Builds and tests the program, then puts the static binary on `scratch` |

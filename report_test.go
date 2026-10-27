@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 var history = []Event{
 	{Type: "Hired", Employee: "E001", Month: "2015-01", Name: "Aarav Sharma", Dept: "HR", Salary: 50_000},
@@ -27,5 +30,21 @@ func TestThousands(t *testing.T) {
 		if got := thousands(n); got != want {
 			t.Errorf("thousands(%d) = %q, want %q", n, got, want)
 		}
+	}
+}
+
+func TestMonthlyGrid(t *testing.T) {
+	g := monthly(history)
+	if len(g.ids) != 1 || len(g.months) != 3 || g.paid["E001"]["2015-03"] != 55_000 {
+		t.Fatalf("grid: ids %v, months %v, paid %v", g.ids, g.months, g.paid)
+	}
+	var out strings.Builder
+	g.writeCSV(&out)
+	want := "employee,name,department,2015-01,2015-02,2015-03\nE001,Aarav Sharma,HR,50000,50000,55000\n"
+	if out.String() != want {
+		t.Fatalf("csv:\n%s\nwant:\n%s", out.String(), want)
+	}
+	if previousMonth("2016-01") != "2015-12" || previousMonth("2016-07") != "2016-06" {
+		t.Fatal("previousMonth")
 	}
 }

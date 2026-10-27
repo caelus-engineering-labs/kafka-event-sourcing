@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"fmt"
+	"io"
 	"maps"
 	"slices"
 	"strings"
@@ -42,14 +43,13 @@ func fold(events []Event, until string) map[string]*person {
 	return people
 }
 
-func report(broker string) error {
+// report replays every event and prints the tables, ending with every
+// employee's salary for each month of year ("" for the last year).
+func report(broker, year string) error {
 	start := time.Now()
-	events, err := readAll(broker)
+	events, err := replayAll(broker)
 	if err != nil {
 		return err
-	}
-	if len(events) == 0 {
-		return fmt.Errorf("the topic %q is empty: run produce first", topic)
 	}
 	fmt.Printf("Replayed %s events from Kafka in %v. Everything below is worked out from them alone.\n",
 		thousands(int64(len(events))), time.Since(start).Round(time.Millisecond))
@@ -160,7 +160,29 @@ func report(broker string) error {
 		t.row(when, fmt.Sprint(len(then)), thousands(monthly), thousands(monthly/int64(len(then))), thousands(top), thousands(paid))
 	}
 	t.print("TIME TRAVEL: THE PAYROLL AS IT WAS (each row replays only the events up to that month)")
-	return nil
+
+	if year == "" {
+		year = last[:4]
+	}
+	return monthly(events).printYear(year)
+}
+
+// exportCSV replays every event and writes every employee's salary for
+// every month as CSV.
+func exportCSV(broker string, w io.Writer) error {
+	events, err := replayAll(broker)
+	if err != nil {
+		return err
+	}
+	return monthly(events).writeCSV(w)
+}
+
+func replayAll(broker string) ([]Event, error) {
+	events, err := readAll(broker)
+	if err == nil && len(events) == 0 {
+		err = fmt.Errorf("the topic %q is empty: run produce first", topic)
+	}
+	return events, err
 }
 
 // table collects rows under a header and prints them lined up. Columns
