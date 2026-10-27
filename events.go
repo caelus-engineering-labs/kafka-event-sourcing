@@ -10,108 +10,81 @@ import (
 	"github.com/segmentio/kafka-go"
 )
 
-// The event store is one Kafka topic. Every event about an account is keyed
-// by its ID, and the topic keeps everything forever: it is not a queue that
-// forgets, it is the database.
-const topic = "account-events"
+// The event store is one Kafka topic that keeps every event forever. Each
+// event is keyed by employee, so an employee's events stay in order.
+const topic = "salary-events"
 
-// Event is a fact that happened to an account. Events are never changed or
-// deleted; the current state is whatever you get by applying them in order.
+// Event is something that happened to an employee. Events are only ever
+// added, never changed: salaries, totals and histories are all worked out
+// from them.
 type Event struct {
-	Account string    `json:"account"`
-	Version int64     `json:"version"` // 1 for the account's first event, then 2, 3, ...
-	Type    string    `json:"type"`    // "Deposited" or "Withdrawn"
-	Amount  int64     `json:"amount"`
-	At      time.Time `json:"at"`
+	Type     string `json:"type"`     // "Hired", "Raised" or "SalaryPaid"
+	Employee string `json:"employee"` // "E001" ... "E100"
+	Month    string `json:"month"`    // "2015-01": the month it happened in
+	Name     string `json:"name,omitempty"`
+	Dept     string `json:"dept,omitempty"`
+	Salary   int64  `json:"salary,omitempty"` // Hired, Raised: the new monthly salary
+	Reason   string `json:"reason,omitempty"` // Raised: "annual review" or "promotion"
+	Amount   int64  `json:"amount,omitempty"` // SalaryPaid: what was paid that month
 }
 
-// Account is the state of one account, derived from its events.
-type Account struct {
-	Balance int64 `json:"balance"`
-	Version int64 `json:"version"`
-}
-
-// Apply folds one event into the account. An event that is not the next
-// version has been applied already, so it is skipped: replaying is safe.
-func (a *Account) Apply(e Event) bool {
-	if e.Version != a.Version+1 {
-		return false
-	}
-	switch e.Type {
-	case "Deposited":
-		a.Balance += e.Amount
-	case "Withdrawn":
-		a.Balance -= e.Amount
-	}
-	a.Version = e.Version
-	return true
-}
-
-// ensureTopic creates the event store topic if it does not exist yet, with
-// retention switched off so no event is ever deleted. It waits for Kafka.
-func ensureTopic(broker string) {
-	for {
-		err := createTopic(broker)
-		if err == nil || errors.Is(err, kafka.TopicAlreadyExists) {
-			return
+// ensureTopic creates the topic with retention switched off, waiting for
+// Kafka if it is not up yet.
+func ensureTopic(broker string) error {
+	for start := time.Now(); ; time.Sleep(time.Second) {
+		conn, err := kafka.Dial("tcp", broker)
+		if err == nil {
+			err = conn.CreateTopics(kafka.TopicConfig{
+				Topic:             topic,
+				NumPartitions:     1, // one partition: one order for everything, easy to replay
+				ReplicationFactor: 1,
+				ConfigEntries: []kafka.ConfigEntry{
+					{ConfigName: "retention.ms", ConfigValue: "-1"}, // an event store forgets nothing
+					{ConfigName: "retention.bytes", ConfigValue: "-1"},
+				},
+			})
+			conn.Close()
 		}
-		log.Printf("waiting for Kafka at %s: %v", broker, err)
-		time.Sleep(2 * time.Second)
+		if err == nil || errors.Is(err, kafka.TopicAlreadyExists) {
+			return nil
+		}
+		if time.Since(start) > time.Minute {
+			return err
+		}
 	}
 }
 
-func createTopic(broker string) error {
-	conn, err := kafka.Dial("tcp", broker)
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-	return conn.CreateTopics(kafka.TopicConfig{
-		Topic:             topic,
-		NumPartitions:     1, // one partition: one total order of all events
-		ReplicationFactor: 1, // one broker in this demo
-		ConfigEntries: []kafka.ConfigEntry{
-			{ConfigName: "retention.ms", ConfigValue: "-1"},    // keep events forever...
-			{ConfigName: "retention.bytes", ConfigValue: "-1"}, // ...however many there are
-		},
-	})
-}
-
-// replay reads the event store from the very first event and calls fn for
-// each one, in order. It calls caughtUp once it has read every event that
-// existed when it started, then keeps following new ones until ctx ends.
-func replay(ctx context.Context, broker string, fn func(Event), caughtUp func(n int64)) error {
+// readAll replays the event store from the first event to the last one
+// that exists right now.
+func readAll(broker string) ([]Event, error) {
+	ctx := context.Background()
 	conn, err := kafka.DialLeader(ctx, "tcp", broker, topic, 0)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	end, err := conn.ReadLastOffset() // how far "the past" goes
+	end, err := conn.ReadLastOffset()
 	conn.Close()
-	if err != nil {
-		return err
+	if err != nil || end == 0 {
+		return nil, err
 	}
 
-	r := kafka.NewReader(kafka.ReaderConfig{Brokers: []string{broker}, Topic: topic, Partition: 0, MaxWait: 100 * time.Millisecond})
+	r := kafka.NewReader(kafka.ReaderConfig{Brokers: []string{broker}, Topic: topic, Partition: 0, MaxBytes: 10 << 20,
+		MaxWait: 100 * time.Millisecond}) // the default, 10s, can leave a fetch waiting for more data
 	defer r.Close()
-	if err := r.SetOffset(kafka.FirstOffset); err != nil {
-		return err
-	}
-	if end == 0 {
-		caughtUp(0)
-	}
+	events := make([]Event, 0, end)
 	for {
 		m, err := r.ReadMessage(ctx)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		var e Event
 		if err := json.Unmarshal(m.Value, &e); err != nil {
 			log.Printf("skipping unreadable event at offset %d: %v", m.Offset, err)
-			continue
+		} else {
+			events = append(events, e)
 		}
-		fn(e)
-		if m.Offset+1 == end {
-			caughtUp(end)
+		if m.Offset+1 >= end {
+			return events, nil
 		}
 	}
 }
