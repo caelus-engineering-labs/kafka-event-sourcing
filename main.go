@@ -2,6 +2,7 @@
 //
 //	event-sourcing bank        the write side: commands in, events out
 //	event-sourcing statement   a read model rebuilt from the same events
+//	event-sourcing demo        plays a scenario against both and narrates it
 package main
 
 import (
@@ -23,8 +24,10 @@ func main() {
 		runBank(broker)
 	case "statement":
 		runStatement(broker)
+	case "demo":
+		runDemo("http://bank", "http://statement")
 	default:
-		fmt.Fprintln(os.Stderr, "usage: event-sourcing bank|statement")
+		fmt.Fprintln(os.Stderr, "usage: event-sourcing bank|statement|demo")
 		os.Exit(2)
 	}
 }

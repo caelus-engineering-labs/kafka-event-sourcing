@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -37,10 +38,11 @@ func runBank(broker string) {
 			BatchTimeout: 5 * time.Millisecond, // send at once; the default waits up to 1s to batch
 		},
 	}
-	ensureTopic(broker)
-
-	start := time.Now()
+	// Kafka and the replay happen in the background, so /ready can answer
+	// "not yet" straight away instead of refusing connections.
 	go func() {
+		ensureTopic(broker)
+		start := time.Now()
 		err := replay(context.Background(), broker, b.apply, func(n int64) {
 			b.ready.Store(true)
 			log.Printf("replayed %d events into %d accounts in %v: ready for commands", n, len(b.accounts), time.Since(start).Round(time.Millisecond))
@@ -52,7 +54,7 @@ func runBank(broker string) {
 	http.HandleFunc("GET /accounts/{id}", b.get)
 	http.HandleFunc("GET /ready", func(w http.ResponseWriter, r *http.Request) {
 		if !b.ready.Load() {
-			http.Error(w, "replaying events", http.StatusServiceUnavailable)
+			http.Error(w, "waiting for Kafka, then replaying events", http.StatusServiceUnavailable)
 		}
 	})
 	log.Fatal(http.ListenAndServe(":8080", nil))
@@ -78,9 +80,16 @@ func (b *bank) handle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "still replaying events, try again shortly", http.StatusServiceUnavailable)
 		return
 	}
+	// The amount comes as JSON, {"amount": 100}, or as ?amount=100, which is
+	// easier to type in any shell.
 	var cmd struct{ Amount int64 }
-	if err := json.NewDecoder(r.Body).Decode(&cmd); err != nil || cmd.Amount <= 0 {
-		http.Error(w, `want {"amount": n} with n > 0`, http.StatusBadRequest)
+	if q := r.URL.Query().Get("amount"); q != "" {
+		cmd.Amount, _ = strconv.ParseInt(q, 10, 64)
+	} else {
+		json.NewDecoder(r.Body).Decode(&cmd)
+	}
+	if cmd.Amount <= 0 {
+		http.Error(w, `want {"amount": n} or ?amount=n, with n > 0`, http.StatusBadRequest)
 		return
 	}
 

@@ -1,0 +1,5 @@
+# Everything in this demo lives here. Delete it to remove the lot, events included.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: event-sourcing

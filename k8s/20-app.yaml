@@ -19,8 +19,7 @@ spec:
     spec:
       containers:
         - name: bank
-          image: event-sourcing:dev
-          imagePullPolicy: Never # built into minikube with "minikube image build"
+          image: ghcr.io/caelus-engineering-labs/kafka-event-sourcing:1.0.0
           args: ["bank"]
           ports:
             - containerPort: 8080
@@ -59,8 +58,7 @@ spec:
     spec:
       containers:
         - name: statement
-          image: event-sourcing:dev
-          imagePullPolicy: Never
+          image: ghcr.io/caelus-engineering-labs/kafka-event-sourcing:1.0.0
           args: ["statement"]
           ports:
             - containerPort: 8080

@@ -1,0 +1,20 @@
+# Plays a short scenario against the bank and the statement from inside the
+# cluster, and narrates it. Read it with:
+#   kubectl -n event-sourcing logs job/demo
+# Run it again with:
+#   kubectl -n event-sourcing delete job demo
+#   kubectl apply -f k8s/30-demo.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: demo
+  namespace: event-sourcing
+spec:
+  backoffLimit: 2
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: demo
+          image: ghcr.io/caelus-engineering-labs/kafka-event-sourcing:1.0.0
+          args: ["demo"]

@@ -13,9 +13,138 @@ client ──POST──> bank ──── append ────> Kafka topic "acc
                                               2: bob   Deposited 50
 ```
 
-About 300 lines of Go, with one dependency
-([segmentio/kafka-go](https://github.com/segmentio/kafka-go)), and two YAML
-files. It runs on a single-node minikube.
+About 300 lines of Go for the services (plus a 100-line demo), with one
+dependency ([segmentio/kafka-go](https://github.com/segmentio/kafka-go)),
+and four short YAML files. It runs on any local Kubernetes.
+
+## Quick start
+
+You need a Kubernetes cluster and `kubectl`. Nothing else: no Go, no
+Docker build, no GitHub account. Any local cluster works: Docker Desktop
+(Settings > Kubernetes > Enable), Rancher Desktop, OrbStack, minikube,
+kind or k3d.
+
+The same five commands work in PowerShell, cmd, bash and zsh:
+
+```sh
+git clone https://github.com/caelus-engineering-labs/kafka-event-sourcing.git
+cd kafka-event-sourcing
+kubectl apply -f k8s/
+kubectl -n event-sourcing wait --for=condition=complete job/demo --timeout=15m
+kubectl -n event-sourcing logs job/demo
+```
+
+Without git, use **Code > Download ZIP** on the GitHub page and unzip it.
+
+`kubectl apply -f k8s/` creates everything in one go: Kafka, the two
+services, and a `demo` Job that plays a short scenario against them from
+inside the cluster. The first run downloads Kafka's image (about 240 MB),
+so the `wait` can take a few minutes. After that, it takes under a minute.
+The demo's log tells you what it is doing:
+
+```
+Waiting for the bank to be ready (it replays every past event first)...
+
+1. Commands go to the bank. Each one it accepts becomes an event in Kafka.
+   deposit  100  alice-e5b4 ->  201 event v1 Deposited 100
+   withdraw  30  alice-e5b4 ->  201 event v2 Withdrawn 30
+   deposit   50  bob-e5b4   ->  201 event v1 Deposited 50
+
+2. A command can be refused. Then nothing is written: events are facts, and this never happened.
+   withdraw 500  alice-e5b4 ->  409 insufficient funds: balance 70
+
+3. The bank's state, rebuilt from the events:
+   GET /accounts/alice-e5b4  ->  {"balance":70,"version":2}
+
+4. The statement service builds its own view from the same events:
+   v1  Deposited  100   balance  100
+   v2  Withdrawn   30   balance   70
+```
+
+Each run uses new account names (`alice-e5b4`, with a random suffix), so
+the numbers are always the same. To run it again:
+
+```sh
+kubectl -n event-sourcing delete job demo
+kubectl apply -f k8s/30-demo.yaml
+kubectl -n event-sourcing logs -f job/demo
+```
+
+### See the events, and the state coming back from them
+
+The event store is a Kafka topic. Read it with Kafka's own tools:
+
+```sh
+kubectl -n event-sourcing exec kafka-0 -- /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic account-events --from-beginning --formatter-property print.key=true --timeout-ms 5000
+```
+
+```
+alice-e5b4  {"account":"alice-e5b4","version":1,"type":"Deposited","amount":100,...}
+alice-e5b4  {"account":"alice-e5b4","version":2,"type":"Withdrawn","amount":30,...}
+bob-e5b4    {"account":"bob-e5b4","version":1,"type":"Deposited","amount":50,...}
+```
+
+The bank stores no state, only events. Delete it, and the replacement
+rebuilds every balance from the log:
+
+```sh
+kubectl -n event-sourcing delete pod -l app=bank
+kubectl -n event-sourcing logs deploy/bank
+```
+
+```
+replayed 3 events into 2 accounts in 11ms: ready for commands
+```
+
+The same goes for the statement service (`delete pod -l app=statement`),
+and for Kafka itself: its log is on a persistent volume, so after
+`kubectl -n event-sourcing delete pod kafka-0` every event is still there.
+
+### Try your own commands
+
+```sh
+kubectl -n event-sourcing port-forward svc/bank 8080:80
+```
+
+Then, in another terminal (in PowerShell, type `curl.exe` rather than `curl`):
+
+```sh
+curl -X POST "http://localhost:8080/accounts/carol/deposit?amount=100"
+curl -X POST "http://localhost:8080/accounts/carol/withdraw?amount=30"
+curl http://localhost:8080/accounts/carol
+```
+
+Or simply open http://localhost:8080/accounts/carol in a browser. The
+statement service works the same way on `svc/statement`, at
+`/statements/<account>`.
+
+### If something does not start
+
+- `kubectl -n event-sourcing get pods` shows where things are. On a first
+  run, `kafka-0` is usually still pulling its image.
+- Kafka keeps its log on a PersistentVolume, so the cluster needs a
+  default StorageClass. Every cluster listed above has one. Check with
+  `kubectl get storageclass`. On MicroK8s, run
+  `microk8s enable hostpath-storage` first.
+- Kafka needs about 1 GB of memory. Docker Desktop's default is enough.
+
+### Building the image yourself
+
+The manifests use a prebuilt public image,
+`ghcr.io/caelus-engineering-labs/kafka-event-sourcing:1.0.0`, for both
+amd64 and arm64. Pulling it needs no account. If your network cannot reach
+ghcr.io, build it from this folder under the same name, then apply as
+above. Kubernetes uses a local image before trying to pull one.
+
+| Cluster | Build (and load) the image |
+|---|---|
+| Docker Desktop, OrbStack, Rancher Desktop (dockerd) | `docker build -t ghcr.io/caelus-engineering-labs/kafka-event-sourcing:1.0.0 .` (they share Docker's images) |
+| Rancher Desktop (containerd) | `nerdctl --namespace k8s.io build -t ghcr.io/caelus-engineering-labs/kafka-event-sourcing:1.0.0 .` |
+| minikube | `minikube image build -t ghcr.io/caelus-engineering-labs/kafka-event-sourcing:1.0.0 .` |
+| kind | `docker build -t ghcr.io/caelus-engineering-labs/kafka-event-sourcing:1.0.0 .` then `kind load docker-image ghcr.io/caelus-engineering-labs/kafka-event-sourcing:1.0.0` |
+| k3d | `docker build -t ghcr.io/caelus-engineering-labs/kafka-event-sourcing:1.0.0 .` then `k3d image import ghcr.io/caelus-engineering-labs/kafka-event-sourcing:1.0.0` |
+
+The build happens inside Docker, so Go does not need to be installed.
 
 ## Layout
 
@@ -24,79 +153,11 @@ files. It runs on a single-node minikube.
 | [events.go](events.go) | The `Event`, the `Account` it folds into, and the event store: create the topic, replay it |
 | [bank.go](bank.go) | The write side: checks a command against the state, appends the event, applies it |
 | [statement.go](statement.go) | A read model: the same events projected into statements |
-| [main.go](main.go) | One binary, two roles: `event-sourcing bank` or `event-sourcing statement` |
-| [kafka.yaml](kafka.yaml) | One Kafka broker in KRaft mode (no ZooKeeper), on a persistent volume |
-| [app.yaml](app.yaml) | The `bank` and `statement` Deployments and Services |
+| [demo.go](demo.go) | The `demo` Job: plays a scenario against both and narrates it |
+| [main.go](main.go) | One binary, three roles: `bank`, `statement` or `demo` |
+| [k8s/](k8s) | The manifests, numbered so `kubectl apply -f k8s/` creates them in order: namespace, Kafka, the two services, the demo Job |
 | [Dockerfile](Dockerfile) | A static binary on `scratch` |
-
-## Run it
-
-```sh
-minikube start
-minikube image build -t event-sourcing:dev .
-
-kubectl apply -f kafka.yaml
-kubectl -n event-sourcing rollout status statefulset/kafka
-kubectl apply -f app.yaml
-kubectl -n event-sourcing rollout status deploy/bank
-```
-
-In two other terminals:
-
-```sh
-kubectl -n event-sourcing port-forward svc/bank 8080:80
-kubectl -n event-sourcing port-forward svc/statement 8081:80
-```
-
-## Try it
-
-**Commands** go to the bank. Each one that is accepted becomes an event.
-
-```sh
-curl -X POST -d '{"amount":100}' localhost:8080/accounts/alice/deposit    # 201, version 1
-curl -X POST -d '{"amount":30}'  localhost:8080/accounts/alice/withdraw   # 201, version 2
-curl -X POST -d '{"amount":500}' localhost:8080/accounts/alice/withdraw   # 409 insufficient funds: balance 70
-curl -X POST -d '{"amount":50}'  localhost:8080/accounts/bob/deposit      # 201, version 1
-curl localhost:8080/accounts/alice                                        # {"balance":70,"version":2}
-```
-
-The overdraft is refused and leaves no trace. A command can fail; an event
-is a fact that already happened, and cannot.
-
-**The read model** has built statements from the same events:
-
-```sh
-curl localhost:8081/statements/alice
-# [{"version":1,"type":"Deposited","amount":100,"balance":100,...},
-#  {"version":2,"type":"Withdrawn","amount":30,"balance":70,...}]
-```
-
-**The event store** is just a Kafka topic. Read it with Kafka's own tools:
-
-```sh
-kubectl -n event-sourcing exec kafka-0 -- /opt/kafka/bin/kafka-console-consumer.sh \
-  --bootstrap-server localhost:9092 --topic account-events --from-beginning \
-  --formatter-property print.key=true --formatter-property print.offset=true --timeout-ms 5000
-```
-
-```
-Offset:0  alice  {"account":"alice","version":1,"type":"Deposited","amount":100,...}
-Offset:1  alice  {"account":"alice","version":2,"type":"Withdrawn","amount":30,...}
-Offset:2  bob    {"account":"bob","version":1,"type":"Deposited","amount":50,...}
-```
-
-**State is rebuilt, not stored.** Delete the bank: the replacement starts
-with nothing, replays the log, and has the same balances.
-
-```sh
-kubectl -n event-sourcing delete pod -l app=bank
-kubectl -n event-sourcing logs deploy/bank
-# replayed 3 events into 2 accounts in 9ms: ready for commands
-```
-
-The same goes for the read model (`delete pod -l app=statement`). And for
-Kafka itself: its log is on a persistent volume, so after
-`delete pod kafka-0` every event is still there.
+| [.github/workflows/image.yml](.github/workflows/image.yml) | Tests every push; on a `v*` tag, builds the image for amd64 and arm64 and publishes it |
 
 ## What it demonstrates
 

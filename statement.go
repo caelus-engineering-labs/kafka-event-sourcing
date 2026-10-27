@@ -29,10 +29,9 @@ type Line struct {
 
 func runStatement(broker string) {
 	s := &statement{lines: map[string][]Line{}, state: map[string]*Account{}}
-	ensureTopic(broker)
-
-	start := time.Now()
 	go func() {
+		ensureTopic(broker)
+		start := time.Now()
 		err := replay(context.Background(), broker, s.apply, func(n int64) {
 			log.Printf("projected %d events into %d statements in %v; now following new events", n, len(s.lines), time.Since(start).Round(time.Millisecond))
 		})

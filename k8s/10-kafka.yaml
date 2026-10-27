@@ -2,11 +2,6 @@
 # This is the event store, so its log lives on a persistent volume: losing it
 # would lose every account's history.
 apiVersion: v1
-kind: Namespace
-metadata:
-  name: event-sourcing
----
-apiVersion: v1
 kind: Service
 metadata:
   name: kafka
